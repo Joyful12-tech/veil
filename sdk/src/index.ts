@@ -31,6 +31,12 @@ export {
     buildSep7PayUri,
     Sep7Error,
 } from './sep7';
+export {
+    isValidMuxedContractAddress,
+    decodeMuxedContractAddress,
+    MUXED_CONTRACT_ADDRESS_LENGTH,
+} from './muxedContractAddress';
+export type { MuxedContractAddress } from './muxedContractAddress';
 export type {
     Sep7MemoType,
     Sep7PayRequest,
