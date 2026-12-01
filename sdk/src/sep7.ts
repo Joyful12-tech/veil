@@ -15,6 +15,8 @@
 
 import { StrKey } from '@stellar/stellar-sdk';
 
+import { isValidMuxedContractAddress } from './muxedContractAddress';
+
 // ── Constants ────────────────────────────────────────────────────────────────────
 
 /** The SEP-7 URI scheme, including the colon. */
@@ -39,7 +41,12 @@ export type Sep7MemoType = 'text' | 'id' | 'hash' | 'return';
 
 /** The validated, normalised fields of a SEP-7 `pay` request. */
 export type Sep7PayRequest = {
-    /** Stellar account (`G…`), muxed account (`M…`), or contract (`C…`) to pay. */
+    /**
+     * Stellar account (`G…`), muxed account (`M…`), contract (`C…`), or muxed
+     * contract (`W…`, CAP-84) to pay. A `W…` destination is a Soroban address:
+     * it is credited by a Stellar Asset Contract transfer, not a classic
+     * payment.
+     */
     destination: string;
     /** Decimal amount string (≤ 7 dp), if the request fixes an amount. */
     amount?: string;
@@ -71,12 +78,22 @@ export class Sep7Error extends Error {
 
 // ── Validation helpers ─────────────────────────────────────────────────────────────
 
-/** True for a valid Stellar destination: account, muxed account, or contract. */
+/**
+ * True for a valid Stellar destination: account (`G…`), muxed account (`M…`),
+ * contract (`C…`), or muxed contract (`W…`).
+ *
+ * `W…` is the CAP-84 (protocol 30) strkey for a contract plus a 64-bit id. It is
+ * valid as a Soroban `ScAddress` — and only that: it is credited by a Stellar
+ * Asset Contract `transfer`, not by a classic payment operation. Accepting it
+ * here is a format check; a caller that builds a classic payment must check the
+ * destination's kind rather than treating every accepted value alike.
+ */
 export function isValidDestination(value: string): boolean {
     return (
         StrKey.isValidEd25519PublicKey(value) ||
         StrKey.isValidMed25519PublicKey(value) ||
-        StrKey.isValidContract(value)
+        StrKey.isValidContract(value) ||
+        isValidMuxedContractAddress(value)
     );
 }
 

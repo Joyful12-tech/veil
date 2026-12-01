@@ -10,7 +10,12 @@ import { useHiddenAmounts } from '../hooks/useHiddenAmounts';
 import type { ThemeColors } from '../lib/theme';
 import { fontFamily } from '../theme/typography';
 import { FlowHeader } from '../components/FlowHeader';
-import { isFederatedAddress, isValidDestination } from '../lib/address';
+import {
+  isFederatedAddress,
+  isMuxedContractAddress,
+  isValidDestination,
+  MUXED_CONTRACT_UNSUPPORTED_MESSAGE,
+} from '../lib/address';
 import { resolveFederation } from '../lib/federation';
 import { ContactPicker } from '../components/ContactPicker';
 import { QrScanner } from '../components/QrScanner';
@@ -194,6 +199,9 @@ export default function SendScreen() {
   const trimmed = recipient.trim();
   const recipientValid = isValidDestination(trimmed);
   const showError = trimmed.length > 0 && !recipientValid;
+  // A W… muxed contract is a valid address this build cannot pay: name that,
+  // instead of reporting a real destination as invalid.
+  const muxedContractRecipient = isMuxedContractAddress(trimmed);
   // The contract's balance OF THE SELECTED ASSET. Previously this only ever
   // read native XLM, so the smart wallet could not be chosen as the source for
   // anything else — the routing would use it, but nothing on screen said so.
@@ -268,7 +276,7 @@ export default function SendScreen() {
       : null;
   const insufficient = spendable !== null && amtNum > 0 && amtNum > spendable;
   const memoError = memo ? (memoType ? validateMemo(memo, memoType) : validateMemoText(memo)) : null;
-  const canSubmit = recipientValid && amtNum > 0 && editable && !insufficient && !!selected && !requestProblem && !memoError;
+  const canSubmit = recipientValid && !muxedContractRecipient && amtNum > 0 && editable && !insufficient && !!selected && !requestProblem && !memoError;
 
   const up = selected ? unitPrice(selected) : null;
   const fiatOfAmount = up !== null && isFinite(amtNum) && amtNum > 0 ? format(amtNum * up) : null;
@@ -601,7 +609,12 @@ export default function SendScreen() {
           </View>
         </View>
         {showError && (
-          <Text style={styles.errorText} testID="send-recipient-error">Enter a valid Stellar address (G/M/C…) or federated address (name*domain).</Text>
+          <Text style={styles.errorText} testID="send-recipient-error">Enter a valid Stellar address (G/M/C/W…) or federated address (name*domain).</Text>
+        )}
+        {muxedContractRecipient && (
+          <Text style={styles.note} testID="send-muxed-contract-note">
+            {MUXED_CONTRACT_UNSUPPORTED_MESSAGE}
+          </Text>
         )}
 
         {/* Memo */}
@@ -692,9 +705,11 @@ export default function SendScreen() {
                   ? 'Choose an asset to send'
                   : insufficient
                     ? 'Not enough balance'
-                    : step === 'error'
-                      ? 'Try again'
-                      : 'Enter details to send'}
+                    : muxedContractRecipient
+                      ? 'This address cannot be paid yet'
+                      : step === 'error'
+                        ? 'Try again'
+                        : 'Enter details to send'}
             </Text>
           </View>
         )}

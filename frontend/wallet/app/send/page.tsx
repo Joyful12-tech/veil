@@ -27,6 +27,11 @@ import { buildStellarMemo, validateMemo } from '@/lib/sep7'
 import { getRegisteredAsset } from '@/lib/assets'
 import { buildSep7Memo, type Sep7MemoType } from '@/lib/sep7'
 import { passkeyErrorMessage } from '@/lib/passkeyAuth'
+import { isValidDestination } from '@veil/sep7'
+import {
+  isValidMuxedContractAddress,
+  MUXED_CONTRACT_UNSUPPORTED_MESSAGE,
+} from '@veil/sdk'
 import { isPasskeyCancellation } from '@/lib/passkeyOutcome'
 import { horizonErrorMessage } from '@/lib/horizonError'
 import { spendableNativeXlm } from '@/lib/reserves'
@@ -380,11 +385,13 @@ export default function SendPage() {
   }
 
   function validateForm(): boolean {
-    const isFederated = recipient.trim().includes('*')
-    const validAddress = isFederated
-      ? Boolean(resolvedAddress)
-      : (recipient.startsWith('G') || recipient.startsWith('C')) && recipient.length === 56
-    if (!validAddress) return false
+    const trimmed = recipient.trim()
+    const isFederated = trimmed.includes('*')
+    if (isFederated) return Boolean(resolvedAddress)
+    // A W… muxed contract is a valid address this build cannot pay: treat it as
+    // not submittable, and explain why below, instead of silently refusing it as
+    // invalid or paying the bare C… and losing the 64-bit id.
+          if (!isValidDestination(trimmed) || isValidMuxedContractAddress(trimmed)) return false
     if (isNaN(parseFloat(amount)) || parseFloat(amount) <= 0) return false
     if (!selectedAsset) return false
     if (lockedAssetMismatch()) return false
@@ -452,6 +459,14 @@ export default function SendPage() {
 
       const horizonServer = new Server(network.horizonUrl)
       const destination = resolvedAddress ?? recipient
+
+      // A W… muxed contract is a valid address this build cannot pay: refuse it
+      // by name before any passkey ceremony, network call, or signature.
+      if (isValidMuxedContractAddress(destination)) {
+        setErrorMsg(MUXED_CONTRACT_UNSUPPORTED_MESSAGE)
+        setStep('error')
+        return
+      }
 
       if (destination.startsWith('G') && destination.length === 56) {
         const account = await horizonServer.loadAccount(feePayerKp.publicKey())
@@ -528,7 +543,21 @@ export default function SendPage() {
         const rpcServer     = new SorobanRpc.Server(network.rpcUrl)
         const feePayerAcct  = await rpcServer.getAccount(feePayerKp.publicKey())
         const sacContract   = new Contract(selectedAsset?.contractId ?? getNativeAssetContractId())
-        const amountStroops = BigInt(Math.round(parseFloat(amount) * 10_000_000))
+        // Integer stroops from the decimal string, so a value like 1.1 cannot
+        // round the wrong way through parseFloat (.1 is not exactly representable).
+        const amountStroops =
+          (() => {
+            const trimmed = amount.trim();
+            if (!trimmed) return 0n;
+            const [intPart, fracPart = ''] = trimmed.split('.');
+            if (fracPart.length > 7)
+              throw new Error('Amount has more than 7 decimal places');
+            const stroops =
+              BigInt(intPart || '0') * 10_000_000n +
+              BigInt((fracPart + '0000000').slice(0, 7));
+            if (stroops <= 0n) throw new Error('Amount must be greater than zero');
+            return stroops;
+          })();
 
         const tx = new TransactionBuilder(feePayerAcct, {
           fee: inclusionFee(),
@@ -781,7 +810,7 @@ export default function SendPage() {
                   id="send-recipient"
                   className="input-field mono"
                   type="text"
-                  placeholder="G… or C…"
+                  placeholder="G…/M…/C…/W…"
                   value={recipient}
                   onChange={e => { setRecipient(e.target.value.trim()); setImgError(null); setRequestError(null) }}
                   autoComplete="off"
@@ -866,6 +895,11 @@ export default function SendPage() {
               {imgError && (
                 <p style={{ fontSize: '0.75rem', color: 'var(--teal)', marginTop: '0.375rem', lineHeight: 1.4 }}>
                   {imgError}
+                </p>
+              )}
+              {isValidMuxedContractAddress(recipient.trim()) && (
+                <p style={{ fontSize: '0.75rem', color: 'var(--teal)', marginTop: '0.375rem', lineHeight: 1.4 }}>
+                  {MUXED_CONTRACT_UNSUPPORTED_MESSAGE}
                 </p>
               )}
             </div>

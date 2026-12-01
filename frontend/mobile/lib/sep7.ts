@@ -150,7 +150,11 @@ export function parseSep7Uri(input: string): Sep7Parsed | null {
 
 export function looksLikeStellarAddress(s: string): boolean {
   const v = s.trim()
-  return (v.startsWith('G') || v.startsWith('C')) && v.length === 56
+  // G… and C… are 56 characters; a W… muxed contract (CAP-84) carries a
+  // 64-bit id and is 69, like an M… address. A scanned deposit address from a
+  // platform that has adopted protocol 30 has to be recognised as one.
+  if ((v.startsWith('G') || v.startsWith('C')) && v.length === 56) return true
+  return v.startsWith('W') && v.length === 69
 }
 
 /** Parse a scanned QR value: either a bare Stellar address or a `web+stellar:` URI. */

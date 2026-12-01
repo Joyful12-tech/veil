@@ -2,10 +2,15 @@
  * Payment send flow for the mobile wallet — the native port of the web
  * wallet's send path (`frontend/wallet/app/send/page.tsx`, `lib/sorobanTx.ts`).
  *
- * Two destinations, mirroring the web:
+ * Three destinations, mirroring the web:
  *   • a classic `G…` account → a plain Horizon native payment;
- *   • anything else (a `C…` contract) → a native-SAC `transfer` invoked over
- *     Soroban RPC: simulate → assemble → sign → submit → poll for the result.
+ *   • a `C…` contract → a native-SAC `transfer` invoked over Soroban RPC:
+ *     simulate → assemble → sign → submit → poll for the result;
+ *   • a `W…` muxed contract (CAP-84) → a valid address this build refuses by
+ *     name rather than paying: it is credited by a SAC `transfer` carrying an
+ *     `SC_ADDRESS_TYPE_MUXED_CONTRACT` argument, a type this app's Stellar SDK
+ *     does not have yet. Sending to the bare `C…` contract instead would lose
+ *     the id that tells the contract which customer the payment is for.
  *
  * The wallet authorizes and pays for the transfer with a signer whose secret is
  * never persisted — on this wallet it is derived from the device passkey (see
@@ -32,6 +37,11 @@ import { inclusionFee } from './fees';
 import { horizonErrorMessage } from './horizonError';
 import { buildStellarMemo, validateMemo } from './sep7';
 import { validateMemoText, MAX_MEMO_TEXT_BYTES, MEMO_EXCEEDS_LIMIT_MESSAGE } from './memo';
+import {
+  MUXED_CONTRACT_UNSUPPORTED_MESSAGE,
+  isClassicPaymentDestination,
+  isMuxedContractAddress,
+} from './address';
 import { assertFeePayerCanCoverFee } from './feePayerCheck';
 
 // All endpoints follow the ACTIVE network — module-level env consts froze
@@ -73,14 +83,34 @@ export interface SendResult {
   hash: string;
 }
 
-/** True for a classic `G…` account address (vs a `C…` contract). */
+/** True for a classic `G…` account address (vs a `C…` contract or a `W…` muxed contract). */
 export function isClassicAddress(address: string): boolean {
   return StrKey.isValidEd25519PublicKey(address);
 }
 
-/** Converts a decimal XLM string to an i128 stroop amount. */
+/**
+ * A `W…` muxed contract is a valid address that this build cannot pay. Refused
+ * by name, before any network call or signature: "invalid address" would be
+ * wrong, and silently sending to the bare `C…` contract would lose the id that
+ * tells the contract which customer the payment belongs to.
+ */
+export function assertPayableDestination(to: string): void {
+  if (isMuxedContractAddress(to)) throw new Error(MUXED_CONTRACT_UNSUPPORTED_MESSAGE);
+}
+
+/** Converts a decimal XLM string to an i128 stroop amount, without floating point. */
 export function toStroops(amount: string): bigint {
-  return BigInt(Math.round(parseFloat(amount) * STROOPS_PER_XLM));
+  const trimmed = amount.trim();
+  if (!trimmed) return 0n;
+  const [intPart, fracPart = ''] = trimmed.split('.');
+  if (fracPart.length > 7) {
+    throw new Error('Amount has more than 7 decimal places');
+  }
+  const stroops =
+    BigInt(intPart || '0') * BigInt(STROOPS_PER_XLM) +
+    BigInt((fracPart + '0000000').slice(0, 7));
+  if (stroops <= 0n) throw new Error('Amount must be greater than zero');
+  return stroops;
 }
 
 /** Validates a recipient + amount + optional memo and memoType. Returns an empty object when all are valid. */
@@ -88,8 +118,10 @@ export function validateSend(recipient: string, amount: string, memo?: string, m
   const errors: SendValidation = {};
 
   const to = recipient.trim();
-  if (!StrKey.isValidEd25519PublicKey(to) && !StrKey.isValidContract(to)) {
-    errors.recipient = 'Enter a valid Stellar address (G…) or contract (C…).';
+  // G… account, M… muxed account, C… contract, W… muxed contract. A `W…` is a
+  // valid address; whether this build can pay it is a separate, named answer.
+  if (!isClassicPaymentDestination(to) && !StrKey.isValidContract(to) && !isMuxedContractAddress(to)) {
+    errors.recipient = 'Enter a valid Stellar address (G/M/C…) or contract (W…).';
   }
 
   const value = parseFloat(amount);
@@ -173,6 +205,10 @@ export async function sendPayment(
 
   const to = recipient.trim();
   const memoText = memo?.trim();
+
+  // A `W…` destination is a valid address this build cannot pay (see the module
+  // doc): say so by name before touching the network or asking for a signature.
+  assertPayableDestination(to);
 
   await assertFeePayerCanCoverFee(signer.publicKey);
 

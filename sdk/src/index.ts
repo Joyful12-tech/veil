@@ -37,6 +37,13 @@ export type {
     Sep7PayParams,
 } from './sep7';
 export {
+    isValidMuxedContractAddress,
+    decodeMuxedContractAddress,
+    MUXED_CONTRACT_ADDRESS_LENGTH,
+    MUXED_CONTRACT_UNSUPPORTED_MESSAGE,
+} from './muxedContractAddress';
+export type { MuxedContractAddress } from './muxedContractAddress';
+export {
     submitSep8Transaction,
     verifyRevisedTransaction,
     isRegulatedAsset,
